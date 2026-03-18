@@ -28,11 +28,11 @@ const start = async () => {
 
   // 颜色配置
   const sheetColors = {
-    '角色活动祈愿': 'ffffff00',
-    '武器活动祈愿': 'ff6c9bdc',
-    '常驻祈愿': 'ffffa500',
-    '集录祈愿': 'ffadd8e6',
-    '新手祈愿': 'ff90ee90'
+    '角色活动祈愿': 'ffffff00',   // 黄色
+    '武器活动祈愿': 'ff8ab8e6',   // 浅蓝色（原ff6c9bdc调浅）
+    '常驻祈愿': 'ffffa500',       // 橙色
+    '集录祈愿': 'ffadd8e6',       // 浅蓝
+    '新手祈愿': 'ff90ee90'        // 浅绿
   };
   const totalHeaderColor = 'ffe6e6fa';
   const rankColor = {
@@ -95,7 +95,7 @@ const start = async () => {
     });
   }
 
-  // 第二步：创建工作簿并添加两个总表（按顺序先“总表”后“总表（含3星）”）
+  // 第二步：创建工作簿并添加两个总表
   const workbook = new ExcelJS.Workbook();
 
   // 按时间排序所有行
@@ -132,7 +132,7 @@ const start = async () => {
     };
   });
 
-  // 写入数据行
+  // 写入数据行（不含三星）
   filteredRows.forEach(item => {
     const rowData = [...item.row, item.sheetName];
     const row = totalSheet.addRow(rowData);
@@ -154,6 +154,9 @@ const start = async () => {
       };
     }
   });
+
+  // 添加统计行（不含三星总表底部）
+  addStatisticsRows(totalSheet, allRows, sheetColors, customFont, totalHeaders.length);
 
   // 创建第二个总表（含三星）
   const totalSheetWith3Star = workbook.addWorksheet('总表（含3星）', { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -178,7 +181,7 @@ const start = async () => {
     };
   });
 
-  // 写入数据行（使用 allRows，包含三星）
+  // 写入数据行（含三星）
   allRows.forEach(item => {
     const rowData = [...item.row, item.sheetName];
     const row = totalSheetWith3Star.addRow(rowData);
@@ -201,7 +204,10 @@ const start = async () => {
     }
   });
 
-  // 第三步：添加原始工作表（此时它们会依次排在两个总表之后）
+  // 添加统计行（含三星总表底部）
+  addStatisticsRows(totalSheetWith3Star, allRows, sheetColors, customFont, totalHeaders.length);
+
+  // 第三步：添加原始工作表（依次排在两个总表之后）
   for (let sheetData of originalSheetsData) {
     const { name, logs, key } = sheetData;
     const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -271,6 +277,80 @@ const start = async () => {
   }
 }
 
+/**
+ * 向总表底部添加各祈愿池的保底统计行（合并单元格）
+ * 按时间降序、总次数降序取每个祈愿池的最新记录
+ */
+function addStatisticsRows(sheet, allRows, sheetColors, customFont, totalColumns) {
+  const sheetOrder = ['角色活动祈愿', '武器活动祈愿', '常驻祈愿', '集录祈愿', '新手祈愿'];
+  
+  // 按祈愿池分组
+  const groups = {};
+  allRows.forEach(item => {
+    const sheetName = item.sheetName;
+    if (!groups[sheetName]) groups[sheetName] = [];
+    groups[sheetName].push(item);
+  });
+
+  // 对每个组，按时间降序、total降序排序，取第一个
+  const latestBySheet = {};
+  Object.keys(groups).forEach(sheetName => {
+    const group = groups[sheetName];
+    if (group.length > 0) {
+      // 按时间降序，时间相同则按 total 降序（total 越大表示越晚）
+      group.sort((a, b) => {
+        if (a.time > b.time) return -1;
+        if (a.time < b.time) return 1;
+        // 时间相同，比较 total
+        const totalA = parseInt(a.row[4], 10) || 0;
+        const totalB = parseInt(b.row[4], 10) || 0;
+        return totalB - totalA; // 降序
+      });
+      const latest = group[0];
+      latestBySheet[sheetName] = {
+        pity: latest.row[5], // 保底内
+        rank: Number(latest.rank)
+      };
+    }
+  });
+
+  // 按固定顺序添加统计行
+  sheetOrder.forEach(sheetName => {
+    if (latestBySheet[sheetName]) {
+      const info = latestBySheet[sheetName];
+      const n = info.rank === 5 ? 0 : info.pity;
+      const text = `${sheetName} 已累计 ${n} 抽未出5星`;
+      
+      // 创建行，所有列先填充空白
+      const rowData = new Array(totalColumns).fill('');
+      rowData[0] = text; // 第一列放文本
+      const row = sheet.addRow(rowData);
+      
+      // 合并整行所有列
+      const startCol = 1;
+      const endCol = totalColumns;
+      const startCell = sheet.getCell(row.number, startCol);
+      const endCell = sheet.getCell(row.number, endCol);
+      sheet.mergeCells(startCell.address, endCell.address);
+      
+      // 设置合并后区域的样式（通过左上角单元格）
+      const mergedCell = sheet.getCell(row.number, startCol);
+      const bgColor = sheetColors[sheetName] || 'ffebebeb';
+      mergedCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: bgColor }
+      };
+      mergedCell.font = {
+        name: customFont,
+        color: { argb: 'ff000000' },
+        bold: true
+      };
+      mergedCell.alignment = { horizontal: 'left', vertical: 'middle' };
+    }
+  });
+}
+
 ipcMain.handle('SAVE_EXCEL', async () => {
   await start()
-})
+});
